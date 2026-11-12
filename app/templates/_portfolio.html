@@ -81,6 +81,9 @@
   .port .flowhead { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; gap: 8px; flex-wrap: wrap; }
   .port .flowhead h3 { font-size: .82rem; margin: 0; color: var(--text-secondary); text-transform: uppercase; letter-spacing: .05em; }
   .port .hint { color: var(--muted); font-size: .76rem; }
+  .port .tradekey { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+  .port .tradekey .ramp { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .port .tradekey .ramp i { display: inline-block; width: 64px; height: 8px; border-radius: 4px; }
   .port .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--grid); border-radius: 10px; margin-bottom: 12px; }
   .port .stat { padding: 9px 12px; border-left: 1px solid var(--grid); }
   .port .stat:first-child { border-left: none; }
@@ -150,7 +153,7 @@
       <div class="flowhead"><h3>Money bought vs sold</h3>
         <div class="seg" data-f="bucket"><button type="button" data-v="W">Week</button><button type="button" data-v="M" class="on">Month</button></div></div>
       <div class="flowbox"><canvas data-f="flow"></canvas></div>
-      <div class="hint">▲ buy and ▼ sell on the line are sized by ฿. Hover a day to see what you traded.</div>
+      <div class="hint tradekey" data-f="tradekey"></div>
     </div>
   </div>
 
@@ -327,11 +330,20 @@ function render(key) {
   D.trades.forEach(t => { const k = t.date + t.side; (byDay[k] ||= { date: t.date, side: t.side, thb: 0, items: [] }); byDay[k].thb += t.thb; byDay[k].items.push(t); });
   const dayList = Object.values(byDay);
   const maxDay = Math.max(1, ...dayList.map(x => x.thb));
+  // Bigger ฿ day = bigger AND darker arrow. One scale for buys and sells so the
+  // two compare directly; sqrt so mid-sized days are not all washed out.
+  const tradeT = thb => Math.sqrt(thb / maxDay);
+  const tradeInk = (side, t) => hexMix(css('--surface-1'), css(side === 'Buy' ? '--pos' : '--neg'), 0.45 + 0.55 * t);
+  const minDay = Math.min(...dayList.map(x => x.thb));
+  const ramp = side => `<span class="ramp">${side === 'Buy' ? '▲ Buy' : '▼ Sell'} ${money(minDay)} <i style="background:linear-gradient(to right, ${tradeInk(side, tradeT(minDay))}, ${tradeInk(side, 1)})"></i> ${money(maxDay)}</span>`;
+  q(root, 'tradekey').innerHTML = dayList.length
+    ? `${ramp('Buy')}${ramp('Sell')}<span>Darker and bigger = more ฿ that day. Hover a day to see what you traded.</span>`
+    : 'No trades in the log yet.';
   // markers must sit on a chart date: a weekend trade moves to the next business day
   const snap = d => { for (const x of days) if (x >= d) return x; return days[days.length - 1]; };
   const markers = dayList.map(x => ({ ...x, at: snap(x.date) })).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.side === 'Buy' ? -1 : 1)).map(x => ({
     time: x.at, position: x.side === 'Buy' ? 'belowBar' : 'aboveBar', shape: x.side === 'Buy' ? 'arrowUp' : 'arrowDown',
-    color: x.side === 'Buy' ? css('--pos') : css('--neg'), size: 0.6 + 2.2 * Math.sqrt(x.thb / maxDay),
+    color: tradeInk(x.side, tradeT(x.thb)), size: 0.6 + 2.2 * tradeT(x.thb),
   }));
   const tradesOn = d => dayList.filter(x => snap(x.date) === d).sort((a, b) => (a.side === 'Buy' ? -1 : 1));
 

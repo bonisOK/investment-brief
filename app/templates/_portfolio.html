@@ -18,6 +18,7 @@
   .tabs a { padding: 9px 16px; text-decoration: none; color: var(--text-secondary); font-weight: 600; font-size: .92rem; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
   .tabs a.on { color: var(--text-primary); border-bottom-color: var(--text-primary); }
   .port { display: grid; gap: 16px; margin-bottom: 24px; }
+  .port[hidden] { display: none; }   /* display:grid would otherwise beat the hidden attribute */
   .port .card { min-width: 0; }
   .port .card h2 { margin: 0 0 4px; }
   .port .card .sub { margin: 0 0 12px; }
@@ -328,7 +329,11 @@ function render(key) {
 
   const byDay = {};
   D.trades.forEach(t => { const k = t.date + t.side; (byDay[k] ||= { date: t.date, side: t.side, thb: 0, items: [] }); byDay[k].thb += t.thb; byDay[k].items.push(t); });
-  const dayList = Object.values(byDay);
+  // The log's first day is the portfolio transfer, not a trade: no arrow, and it
+  // does not set the scale (it would dwarf every real trading day).
+  const firstDay = D.trades.reduce((m, t) => (!m || t.date < m ? t.date : m), null);
+  const transfer = Object.values(byDay).filter(x => x.date === firstDay);
+  const dayList = Object.values(byDay).filter(x => x.date !== firstDay);
   const maxDay = Math.max(1, ...dayList.map(x => x.thb));
   // Bigger ฿ day = bigger AND darker arrow. One scale for buys and sells so the
   // two compare directly; sqrt so mid-sized days are not all washed out.
@@ -337,8 +342,8 @@ function render(key) {
   const minDay = Math.min(...dayList.map(x => x.thb));
   const ramp = side => `<span class="ramp">${side === 'Buy' ? '▲ Buy' : '▼ Sell'} ${money(minDay)} <i style="background:linear-gradient(to right, ${tradeInk(side, tradeT(minDay))}, ${tradeInk(side, 1)})"></i> ${money(maxDay)}</span>`;
   q(root, 'tradekey').innerHTML = dayList.length
-    ? `${ramp('Buy')}${ramp('Sell')}<span>Darker and bigger = more ฿ that day. Hover a day to see what you traded.</span>`
-    : 'No trades in the log yet.';
+    ? `${ramp('Buy')}${ramp('Sell')}<span>Darker and bigger = more ฿ that day. Hover a day to see what you traded. The first day (${fmtDate(firstDay)}, portfolio transfer) has no arrow.</span>`
+    : (D.trades.length ? 'Only the portfolio transfer so far; arrows start from the next trading day.' : 'No trades in the log yet.');
   // markers must sit on a chart date: a weekend trade moves to the next business day
   const snap = d => { for (const x of days) if (x >= d) return x; return days[days.length - 1]; };
   const markers = dayList.map(x => ({ ...x, at: snap(x.date) })).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.side === 'Buy' ? -1 : 1)).map(x => ({
@@ -362,7 +367,9 @@ function render(key) {
       const ix = INDEXES.find(x => x.key === state.lvl), lv = (LV[state.lvl] || [])[idx];
       rows[1] = `<div class="r"><i style="background:var(${ix.color})"></i>${ix.name} <b>${lv == null ? '–' : lvlFmt(lv)}</b></div>`;
       const t = tradesOn(days[idx]);
-      if (!t.length) rows.push(`<div class="tr" style="color:var(--muted)">No trades this day</div>`);
+      const isTransfer = transfer.length && snap(firstDay) === days[idx];
+      if (isTransfer) rows.push(`<div class="tr" style="color:var(--muted)">Portfolio transfer ${money(transfer.reduce((s, x) => s + x.thb, 0))} (no arrow)</div>`);
+      if (!t.length && !isTransfer) rows.push(`<div class="tr" style="color:var(--muted)">No trades this day</div>`);
       t.forEach(x => rows.push(`<div class="tr"><b class="${x.side === 'Buy' ? 'pos' : 'neg'}">${x.side === 'Buy' ? '▲ Bought' : '▼ Sold'} ${money(x.thb)}</b>: ${x.items.slice(0, 4).map(i => i.code).join(', ')}${x.items.length > 4 ? ' +' + (x.items.length - 4) : ''}</div>`));
     }
     legendEl.innerHTML = rows.join('');

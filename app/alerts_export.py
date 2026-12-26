@@ -116,17 +116,51 @@ def window(today: date) -> tuple[str, str]:
 
 
 def push(rows: list[list]) -> bool:
-    """POST the table to the Apps Script web app. Never raises."""
+    """POST the table to the Apps Script web app. Never raises.
+
+    Apps Script runs doPost() on the POST itself, then answers 302 with the
+    output on script.googleusercontent.com, which must be fetched with GET.
+    Letting requests follow it can re-POST there (307/308) and get a 401, so
+    the redirect is followed by hand."""
     if not APPS_SCRIPT_URL:
         log.info("alerts export skipped: no APPS_SCRIPT_URL")
         return False
     try:
         r = requests.post(APPS_SCRIPT_URL, json={"tab": TAB, "rows": rows},
-                          timeout=120, allow_redirects=True)
-        ok = r.ok and "ok" in r.text[:50].lower()
-        log.info("alerts export: HTTP %s, %d rows, %s", r.status_code, len(rows),
-                 "ok" if ok else r.text[:120])
+                          timeout=120, allow_redirects=False)
+        hops = [r.status_code]
+        if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("Location"):
+            r = requests.get(r.headers["Location"], timeout=60)
+            hops.append(r.status_code)
+        ok = r.ok and r.text.strip()[:10].lower() == "ok"
+        log.info("alerts export: HTTP %s, %d rows, %s", "->".join(map(str, hops)),
+                 len(rows), "ok" if ok else r.text[:120])
         return ok
     except Exception as e:
         log.warning("alerts export failed: %s", e)
         return False
+
+
+def main() -> int:
+    """Re-send the latest stored run without running the pipeline:
+    python -m app.alerts_export"""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from . import db
+    logging.basicConfig(level=logging.INFO)
+    runs = db.run_history(limit=2)
+    if not runs:
+        print("no run in DB", flush=True)
+        return 1
+    with db._conn() as c:
+        data = [c.execute("SELECT data FROM runs WHERE id=?", (r["id"],)).fetchone()["data"]
+                for r in runs]
+    import json
+    snap = json.loads(data[0])
+    prev = json.loads(data[1]) if len(data) > 1 else None
+    lo, hi = window(datetime.now(ZoneInfo("Asia/Bangkok")).date())
+    return 0 if push(build_rows(snap, prev, db.events_between(lo, hi))) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -66,14 +66,23 @@ def test_push_without_url_is_a_quiet_no(monkeypatch):
 def test_push_posts_tab_and_rows(monkeypatch):
     sent = {}
 
-    class R:
-        ok, status_code, text = True, 200, "ok"
+    class Redirect:
+        ok, status_code, text, headers = False, 302, "", {"Location": "https://echo.example/x"}
 
-    def fake_post(url, json=None, **kw):
-        sent.update(url=url, body=json)
-        return R()
+    class Done:
+        ok, status_code, text, headers = True, 200, "ok", {}
+
+    def fake_post(url, json=None, allow_redirects=True, **kw):
+        sent.update(url=url, body=json, follow=allow_redirects)
+        return Redirect()
+
+    def fake_get(url, **kw):
+        sent["get"] = url
+        return Done()
 
     monkeypatch.setattr(ax, "APPS_SCRIPT_URL", "https://script.example/exec")
     monkeypatch.setattr(ax.requests, "post", fake_post)
+    monkeypatch.setattr(ax.requests, "get", fake_get)
     assert ax.push([ax.COLUMNS]) is True
     assert sent["body"] == {"tab": "Brief alerts", "rows": [ax.COLUMNS]}
+    assert sent["follow"] is False and sent["get"] == "https://echo.example/x"

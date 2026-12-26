@@ -1,0 +1,29 @@
+name: Alerts export (re-send)
+
+# Re-sends the latest stored run to the sheet's "Brief alerts" tab without
+# running the 20-minute pipeline. Manual only: for testing the Apps Script.
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: brief-db-none
+          restore-keys: brief-db-
+      - run: pip install -r requirements.txt
+      - name: Push latest run to the sheet
+        env:
+          APPS_SCRIPT_URL: ${{ secrets.APPS_SCRIPT_URL }}
+        run: python -m app.alerts_export

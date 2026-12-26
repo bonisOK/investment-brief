@@ -101,7 +101,7 @@ def fetch_prices(ticker: str, t=None, hist=None) -> dict:
         "trailing_pe": None, "forward_pe": None,
         "target_price": None, "dividend_yield": None,
         "five_year_avg_yield": None, "rsi14": None,
-        "stock_greed": None, "fng_parts": {},
+        "stock_greed": None, "fng_parts": {}, "off_high_pct": None,
         "domain": None,
     }
     t = t or yf.Ticker(ticker)
@@ -115,6 +115,10 @@ def fetch_prices(ticker: str, t=None, hist=None) -> dict:
             out["chg_1w"] = _pct_change(closes, 5)
             out["chg_1m"] = _pct_change(closes, 21)
             out["rsi14"] = _rsi(closes)
+            # % below the 52-week high (0 = at the high), for dip alerts.
+            high = closes.tail(252).max()
+            if high:
+                out["off_high_pct"] = round((closes.iloc[-1] / high - 1) * 100, 1)
             out["stock_greed"], out["fng_parts"] = _stock_greed(hist)
     except Exception as e:
         log.warning("history failed for %s: %s", ticker, e)

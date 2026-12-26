@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import requests
 import yfinance as yf
 
-from . import ai, calendar_data, db, news, portfolio, prices, resolver, scoring, sentiment, sheets
+from . import ai, alerts_export, calendar_data, db, news, portfolio, prices, resolver, scoring, sentiment, sheets
 from .config import APPS_SCRIPT_URL, CFG
 
 log = logging.getLogger(__name__)
@@ -105,7 +105,15 @@ def run_pipeline() -> dict:
         "rows": results,
         "duration_s": round(time.time() - started, 1),
     }
+    prev = db.latest_run()
     run_id = db.save_run(payload)
+
+    # Phase 6: alert data for the scheduled Claude task. Never stops the run.
+    try:
+        lo, hi = alerts_export.window(now.date())
+        alerts_export.push(alerts_export.build_rows(payload, prev, db.events_between(lo, hi)))
+    except Exception:
+        log.exception("alerts export failed")
     log.info("pipeline done: run %s, %d names, %.0fs", run_id, len(results),
              payload["duration_s"])
     return payload

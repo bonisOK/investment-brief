@@ -63,6 +63,33 @@ access: Anyone with the link*, and put the deployment URL in `.env` as
 `APPS_SCRIPT_URL`. The pipeline calls it before reading the sheet so
 Current Price / Current Value are fresh.
 
+### Alert export ("Brief alerts" tab)
+
+After each run the pipeline rewrites a **Brief alerts** tab in the same sheet
+with the latest labels (and the previous run's), scores, THB amounts, moves,
+% below the 52-week high, price lines (`alerts.price_lines` in
+`config.yaml`), the brief's news items and the earnings / XD dates from 7
+days back to 14 ahead. A scheduled Claude task reads that tab and posts only
+what matters. It goes through the same Apps Script web app, which needs a
+`doPost` next to `doGet`:
+
+```javascript
+function doPost(e) {
+  var body = JSON.parse(e.postData.contents);
+  if (body.tab !== "Brief alerts") return ContentService.createTextOutput("bad tab");
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(body.tab) || ss.insertSheet(body.tab);
+  sh.clearContents();
+  var rows = body.rows || [];
+  if (rows.length) sh.getRange(1, 1, rows.length, rows[0].length).setValues(rows);
+  return ContentService.createTextOutput("ok");
+}
+```
+
+Then **Deploy → Manage deployments → Edit → Version: New version → Deploy**
+so the existing URL serves it. Without it the export is skipped and the brief
+runs as before. Code: `app/alerts_export.py`.
+
 Without the two API keys the app still works: valuation falls back to analyst
 targets (yfinance) and news sentiment is neutral with headline-only cards.
 

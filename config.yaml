@@ -80,5 +80,6 @@ calendar:
 # Alert export ("Brief alerts" sheet tab): price lines per real ticker.
 # A stock row shows e.g. "above 600 HIT" once the price reaches the line.
 alerts:
+  site_url: https://bonisok.github.io/investment-brief/   # shown in the run row
   price_lines:
     APP: { above: 600 }     # AppLovin: sell half at $600

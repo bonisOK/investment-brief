@@ -16,7 +16,8 @@ def _payload():
         ],
         "brief": {"items": [
             {"tickers": ["APPL03"], "tag": "guidance", "implication": "bullish",
-             "calendar": True, "headline": "=AppLovin lifts outlook", "why": "w", "action": "a"},
+             "calendar": True, "headline": "=AppLovin lifts outlook", "why": "w", "action": "a",
+             "link": "https://news.example/app"},
             {"tickers": [], "scope": "us", "tag": "macro", "calendar": False,
              "urgency": "watch", "headline": "Fed holds"},
         ]},
@@ -39,6 +40,7 @@ def test_rows_carry_labels_prev_labels_and_price_line():
 
     run = by[0]
     assert run["type"] == "run" and run["score"] == 24
+    assert run["url"] == "https://bonisok.github.io/investment-brief/"
 
     app = next(r for r in by if r["code"] == "APPL03" and r["type"] == "stock")
     assert (app["label"], app["prev_label"]) == ("TRIM", "HOLD")
@@ -50,6 +52,7 @@ def test_rows_carry_labels_prev_labels_and_price_line():
 
     news = [r for r in by if r["type"] == "news"]
     assert news[0]["flag"] == "very important"
+    assert news[0]["url"] == "https://news.example/app" and news[1]["url"] == ""
     assert news[0]["detail"].startswith("'=")       # never runs as a formula
     assert news[1]["code"] == "us" and news[1]["flag"] == "watch"
 

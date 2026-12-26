@@ -6,11 +6,12 @@ app (the APPS_SCRIPT_URL that already refreshes prices). The tab is rewritten
 whole on every run, so it always holds the latest run only.
 
 Row types (column "type"):
-  run    one row: run time and CNN Fear & Greed
+  run    one row: run time, CNN Fear & Greed, url = the brief's own page
   stock  one per holding: label now and at the previous run, score, THB
          amount, price, 1D / 1W moves, % below the 52-week high, price line
   news   one per brief item; flag "very important" = the brief's strict
-         calendar bar (guidance, M&A, CEO exit, 5%+ move ...)
+         calendar bar (guidance, M&A, CEO exit, 5%+ move ...); url = the
+         source article
   event  earnings / XD / pay dates from 7 days back to 14 days ahead
 """
 import logging
@@ -25,7 +26,7 @@ log = logging.getLogger(__name__)
 TAB = "Brief alerts"
 COLUMNS = ["type", "date", "code", "book", "ticker", "label", "prev_label",
            "score", "act_thb", "price", "currency", "chg_1d", "chg_1w",
-           "off_high_pct", "price_line", "flag", "detail"]
+           "off_high_pct", "price_line", "flag", "detail", "url"]
 
 
 def _cell(v):
@@ -84,7 +85,8 @@ def build_rows(payload: dict, prev: dict | None, events: list[dict]) -> list[lis
                    for r in (prev or {}).get("rows", [])}
     fng = payload.get("fng") or {}
     out = [COLUMNS, _row(type="run", date=payload.get("run_at"), score=fng.get("score"),
-                         label=fng.get("label"), detail="CNN Fear & Greed")]
+                         label=fng.get("label"), detail="CNN Fear & Greed",
+                         url=(CFG.get("alerts") or {}).get("site_url"))]
     for r in payload.get("rows", []):
         s = r.get("scores") or {}
         out.append(_row(
@@ -100,6 +102,7 @@ def build_rows(payload: dict, prev: dict | None, events: list[dict]) -> list[lis
             type="news", code="+".join(it.get("tickers") or []) or it.get("scope"),
             label=it.get("tag"), prev_label=it.get("implication"),
             flag="very important" if it.get("calendar") else it.get("urgency"),
+            url=it.get("link"),
             detail=" | ".join(x for x in (it.get("headline"), it.get("why"),
                                           it.get("action")) if x)))
     for e in events:

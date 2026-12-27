@@ -177,13 +177,13 @@
 
   <div class="card">
     <h2>Buy win rate</h2>
-    <div class="sub">Every buy is one lot. A lot wins when its shares are worth more today than you paid, fees included.</div>
+    <div class="sub">Every buy is one lot. A lot wins when its shares were worth more 3 months after the buy than you paid, fees included. Buys under 3 months old are too early to judge and are left out.</div>
     <div class="stats" data-f="winstats"></div>
     <div class="histbox"><canvas data-f="hist"></canvas></div>
-    <div class="tblbar"><span class="hint">Lots, newest first</span>
+    <div class="tblbar"><span class="hint">Judged lots first, then lots still waiting</span>
       <select data-f="lotfilter" aria-label="Filter lots by ticker"></select></div>
     <div class="tablewrap"><table>
-      <thead><tr><th>Date</th><th>Ticker</th><th class="num">Bought ฿</th><th class="num">Buy price</th><th class="num">Now</th><th class="num">Return</th><th class="num">P&amp;L ฿</th><th></th></tr></thead>
+      <thead><tr><th>Date</th><th>Ticker</th><th class="num">Bought ฿</th><th class="num">Buy price</th><th class="num">3 months later</th><th class="num">Return</th><th class="num">P&amp;L ฿</th><th></th></tr></thead>
       <tbody data-f="lots"></tbody></table></div>
     <button class="runbtn more" type="button" data-f="lotsmore"></button>
   </div>
@@ -496,19 +496,24 @@ function render(key) {
   }));
 
   // ---- buy win rate
-  const lots = D.lots;
-  const wins = lots.filter(l => l.pl > 0), losses = lots.filter(l => l.pl <= 0);
+  const lots = D.lots.filter(l => l.status === 'win' || l.status === 'loss');  // judged
+  const early = D.lots.filter(l => l.status === 'early'), noPrice = D.lots.filter(l => l.status === 'noprice');
+  const allLots = [...lots, ...early, ...noPrice];
+  const wins = lots.filter(l => l.status === 'win'), losses = lots.filter(l => l.status === 'loss');
+  const leftOut = [early.length && `${early.length} too early`, noPrice.length && `${noPrice.length} without a price`].filter(Boolean).map(s => ' · ' + s).join('');
   const thbAll = lots.reduce((s, l) => s + l.thb, 0);
   const thbWin = thbAll ? wins.reduce((s, l) => s + l.thb, 0) / thbAll : 0;
   const avg = a => a.reduce((s, l) => s + l.ret, 0) / (a.length || 1);
   if (lots.length) {
     const bestLot = lots.reduce((a, b) => (b.ret > a.ret ? b : a)), worstLot = lots.reduce((a, b) => (b.ret < a.ret ? b : a));
     q(root, 'winstats').innerHTML = [
-      ['Win rate', (wins.length / lots.length * 100).toFixed(0) + '%', `${wins.length} of ${lots.length} lots`],
-      ['By ฿ invested', (thbWin * 100).toFixed(0) + '%', 'of buy money is in profit'],
+      ['Win rate', (wins.length / lots.length * 100).toFixed(0) + '%', `${wins.length} of ${lots.length} judged lots${leftOut}`],
+      ['By ฿ invested', (thbWin * 100).toFixed(0) + '%', 'of judged buy money was in profit'],
       ['Avg win / loss', `<span class="pos">${pct(avg(wins))}</span> / <span class="neg">${pct(avg(losses))}</span>`, 'per lot'],
       ['Best / worst', `<span class="pos">${bestLot.code}</span> · <span class="neg">${worstLot.code}</span>`, `${pct(bestLot.ret)} · ${pct(worstLot.ret)}`],
     ].map(([l, v, n]) => `<div class="stat"><div class="lab">${l}</div><div class="val">${v}</div><div class="note">${n}</div></div>`).join('');
+  } else {
+    q(root, 'winstats').innerHTML = `<div class="stat"><div class="lab">Win rate</div><div class="val">–</div><div class="note">no lots judged yet${leftOut}</div></div>`;
   }
   const bins = [-0.4, -0.3, -0.2, -0.1, 0, 0.1, 0.2, 0.3, 0.4];
   const nb = bins.length - 1;
@@ -521,11 +526,14 @@ function render(key) {
       scales: { x: { grid: { display: false }, ticks: { color: css('--muted'), font: { size: 10 }, maxRotation: 0 } }, y: { grid: { color: css('--grid') }, ticks: { color: css('--muted'), font: { size: 10 }, precision: 0 } } } }),
   }));
   const filt = q(root, 'lotfilter'); filt.id = key + '-lotfilter';
-  filt.innerHTML = `<option value="">All tickers (${lots.length} lots)</option>` + [...new Set(lots.map(l => l.code))].sort().map(c => `<option>${c}</option>`).join('');
+  filt.innerHTML = `<option value="">All tickers (${allLots.length} lots)</option>` + [...new Set(allLots.map(l => l.code))].sort().map(c => `<option>${c}</option>`).join('');
   let lotsAll = false;
+  const lotResult = l => l.ret === null
+    ? `<td class="num">${l.status === 'early' ? 'due ' + fmtDate(l.due) : '–'}</td><td class="num">–</td><td class="num">–</td><td><span class="pill">${l.status === 'early' ? 'TOO EARLY' : 'NO PRICE'}</span></td>`
+    : `<td class="num">${px(l.then)}</td><td class="num ${cls(l.ret)}">${pct(l.ret)}</td><td class="num ${cls(l.pl)} thb">${signed(l.pl)}</td><td><span class="pill ${l.status}">${l.status.toUpperCase()}</span></td>`;
   function drawLots() {
-    const f = filt.value, rows = lots.filter(l => !f || l.code === f), shown = lotsAll || f ? rows : rows.slice(0, 10);
-    q(root, 'lots').innerHTML = shown.map(l => `<tr><td>${fmtDate(l.date)}</td><td class="tk">${badge(l.code, 'mono')}${l.code}</td><td class="num thb">${fmtFull(l.thb)}</td><td class="num">${px(l.price)}</td><td class="num">${px(l.now)}</td><td class="num ${cls(l.ret)}">${pct(l.ret)}</td><td class="num ${cls(l.pl)} thb">${signed(l.pl)}</td><td><span class="pill ${l.pl > 0 ? 'win' : 'loss'}">${l.pl > 0 ? 'WIN' : 'LOSS'}</span></td></tr>`).join('');
+    const f = filt.value, rows = allLots.filter(l => !f || l.code === f), shown = lotsAll || f ? rows : rows.slice(0, 10);
+    q(root, 'lots').innerHTML = shown.map(l => `<tr><td>${fmtDate(l.date)}</td><td class="tk">${badge(l.code, 'mono')}${l.code}</td><td class="num thb">${fmtFull(l.thb)}</td><td class="num">${px(l.price)}</td>${lotResult(l)}</tr>`).join('');
     const more = q(root, 'lotsmore'); more.hidden = !!f || rows.length <= 10; more.textContent = lotsAll ? 'Show fewer' : `Show all ${rows.length} lots`;
     remask();
   }
@@ -534,11 +542,11 @@ function render(key) {
   drawLots();
 
   // ---- sell check
-  const sells = D.sells, early = sells.filter(s => s.diff > 0), good = sells.filter(s => s.diff <= 0);
-  const gaveUp = early.reduce((a, s) => a + s.diff, 0), saved = -good.reduce((a, s) => a + s.diff, 0), net = gaveUp - saved;
+  const sells = D.sells, soldEarly = sells.filter(s => s.diff > 0), good = sells.filter(s => s.diff <= 0);
+  const gaveUp = soldEarly.reduce((a, s) => a + s.diff, 0), saved = -good.reduce((a, s) => a + s.diff, 0), net = gaveUp - saved;
   q(root, 'sellstats').innerHTML = [
     ['Sells checked', String(sells.length), sells.length ? 'since ' + fmtDate(sells[sells.length - 1].date) : 'no sells yet'],
-    ['Sold early', String(early.length), 'price is higher now'],
+    ['Sold early', String(soldEarly.length), 'price is higher now'],
     ['Gave up', `<span class="neg thb">${fmtShort(gaveUp)}</span>`, 'upside missed'],
     ['Saved', `<span class="pos thb">${fmtShort(saved)}</span>`, `net ${net > 0 ? 'gave up' : 'saved'} <span class="thb">${fmtShort(Math.abs(net))}</span>`],
   ].map(([l, v, n]) => `<div class="stat"><div class="lab">${l}</div><div class="val">${v}</div><div class="note">${n}</div></div>`).join('');

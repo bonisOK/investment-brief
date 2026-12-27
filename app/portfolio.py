@@ -2,6 +2,7 @@
 log, set it against a shadow index (every deposit buys the index on the same
 day, in ฿), and work out summary, allocation, contribution, buy win rate and
 sell check. `compute_book` is pure; `build` does the fetching."""
+import calendar
 import logging
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
@@ -11,6 +12,14 @@ from . import db, ledger, pricehist, resolver, sheets
 log = logging.getLogger(__name__)
 BKK = ZoneInfo("Asia/Bangkok")
 DEFAULT_INDEXES = {"growth": ["spx", "ndx"], "dividend": ["spx", "set"]}
+JUDGE_MONTHS = 3    # a buy is a win or a loss by its price this long after it
+JUDGE_MAX_AGE = 10  # days; covers long holidays. An older close isn't that day's price
+
+
+def add_months(d: date, n: int) -> date:
+    """Same day `n` months later, or that month's last day (30 Nov -> 28 Feb)."""
+    y, m0 = divmod(d.year * 12 + d.month - 1 + n, 12)
+    return date(y, m0 + 1, min(d.day, calendar.monthrange(y, m0 + 1)[1]))
 
 
 def shadow(days: list[date], deps: list[tuple[date, float]],
@@ -40,9 +49,12 @@ def compute_book(txns: list[ledger.Txn], days: list[date],
                  indexes: dict[str, list[float | None]],
                  names: dict[str, str] | None = None,
                  domains: dict[str, str] | None = None,
-                 sources: dict[str, str] | None = None) -> dict:
+                 sources: dict[str, str] | None = None,
+                 closes: dict[str, dict[date, float]] | None = None) -> dict:
     """Everything one tab shows. `prices[code]` is aligned with `days` (฿);
-    its last value is today's price."""
+    its last value is today's price. `closes[code]` holds the prices really
+    quoted (not dividend-adjusted), which past buys are judged on."""
+    closes = closes or {}
     names, domains, sources = names or {}, domains or {}, sources or {}
     held, cash, warns = ledger.replay(txns, days)
     deps = [(d, a) for d, a in ledger.deposits(txns) if d <= days[-1]]
@@ -101,7 +113,8 @@ def compute_book(txns: list[ledger.Txn], days: list[date],
         s["held_shares"] * (now_px.get(c) or 0.0) - s["held_cost"] if s["held_shares"] else 0.0))}
         for c, s in stats.items() if s["bought_shares"] or s["dividends"]), key=lambda x: -x["v"])
 
-    # Lots and sells, judged against today's price.
+    # Lots are judged on the close JUDGE_MONTHS after the buy (once that day is
+    # over), sells against today's price.
     bad = ledger.bad_price_rows(txns)
     lots, sells, trades = [], [], []
     for t in txns:
@@ -109,16 +122,24 @@ def compute_book(txns: list[ledger.Txn], days: list[date],
             continue
         trades.append({"date": t.date.isoformat(), "side": "Buy" if t.kind == "buy" else "Sell",
                        "code": t.code, "thb": round(abs(t.cash))})
-        now = now_px.get(t.code)
-        if t.row in bad or not now:
+        if t.row in bad:
             continue
         if t.kind == "buy":
             cost = -t.cash
-            pl = t.shares * now - cost
-            lots.append({"date": t.date.isoformat(), "code": t.code, "thb": round(cost),
-                         "price": t.price, "now": round(now, 4), "pl": round(pl),
-                         "ret": round(pl / cost, 4) if cost else 0.0})
-        else:
+            due = add_months(t.date, JUDGE_MONTHS)
+            lot = {"date": t.date.isoformat(), "code": t.code, "thb": round(cost),
+                   "price": t.price, "due": due.isoformat(), "status": "early",
+                   "then": None, "pl": None, "ret": None}
+            if due < days[-1]:
+                then = pricehist.value_on(closes.get(t.code) or {}, due, JUDGE_MAX_AGE)
+                if then:
+                    pl = t.shares * then - cost
+                    lot.update(status="win" if pl > 0 else "loss", then=round(then, 4),
+                               pl=round(pl), ret=round(pl / cost, 4) if cost else 0.0)
+                else:
+                    lot["status"] = "noprice"
+            lots.append(lot)
+        elif now := now_px.get(t.code):
             sh = -t.shares
             diff = (now - t.price) * sh
             sells.append({"date": t.date.isoformat(), "code": t.code, "thb": round(t.cash),
@@ -170,7 +191,7 @@ def _book_inputs(book: str, results: list[dict], fetch: pricehist.Fetcher, today
             good.setdefault(t.code, []).append((t.date, t.price))
     points = {c: good.get(c) or pts for c, pts in points.items()}
 
-    names, domains, sources, prices = {}, {}, {}, {}
+    names, domains, sources, prices, closes = {}, {}, {}, {}, {}
     for code in sorted(points):
         r = by_code.get(code)
         if r:
@@ -188,6 +209,7 @@ def _book_inputs(book: str, results: list[dict], fetch: pricehist.Fetcher, today
         if sheet_px:
             pts.append((today, sheet_px))  # also anchors the fitted ratio
         series, sources[code] = fetch.ticker(code, underlying, pts)
+        closes[code], _ = fetch.ticker(code, underlying, pts, adjusted=False)
         aligned = pricehist.align(series, days)
         if sheet_px:  # today's price = the sheet's, so totals match it
             aligned[-1] = sheet_px
@@ -201,7 +223,7 @@ def _book_inputs(book: str, results: list[dict], fetch: pricehist.Fetcher, today
             labels[k] = label
         levels[k] = [round(v, 2) if v is not None else None
                      for v in pricehist.align(fetch.level(k), days)]
-    return txns, warns, days, prices, idx, names, domains, sources, labels, levels
+    return txns, warns, days, prices, idx, names, domains, sources, closes, labels, levels
 
 
 def reconcile(book: str, held_now: dict[str, float], stock_value: float,
@@ -226,9 +248,9 @@ def build(results: list[dict], today: date | None = None) -> dict:
     out = {"default_indexes": DEFAULT_INDEXES}
     for book in ("growth", "dividend"):
         try:
-            txns, warns, days, prices, idx, names, domains, sources, labels, levels = _book_inputs(
+            txns, warns, days, prices, idx, names, domains, sources, closes, labels, levels = _book_inputs(
                 book, results, fetch, today)
-            p = compute_book(txns, days, prices, idx, names, domains, sources)
+            p = compute_book(txns, days, prices, idx, names, domains, sources, closes)
             p["index_labels"] = labels
             p["index_levels"] = levels   # the Trades chart: index points, not ฿
             p["warnings"] = warns + p["warnings"]

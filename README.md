@@ -26,7 +26,7 @@ Next to the brief, two tabs rebuild each book from its trade log
 (`Transaction` / `DividendTransaction`, columns A:G): daily value vs a
 **shadow index** (every deposit buys S&P 500 / Nasdaq 100 / SET on the same
 day, in ฿), trades on the chart, allocation, per-stock contribution, buy win
-rate and sell check. Realized gain uses the sheet's own method (running
+rate (each buy judged on its price 3 months later) and sell check. Realized gain uses the sheet's own method (running
 average cost, sell value before fees), so it matches the REALIZED GAIN tabs.
 
 Prices: the DR's own SET history if Yahoo has it, else the underlying ×

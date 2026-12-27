@@ -1,5 +1,7 @@
 from datetime import date
 
+import pandas as pd
+
 from app import pricehist
 
 D = [date(2026, 3, d) for d in (2, 3, 4, 5, 6)]
@@ -28,7 +30,7 @@ class FakeFetcher(pricehist.Fetcher):
         super().__init__(D[0])
         self.data = data
 
-    def history(self, symbol):
+    def history(self, symbol, adjusted=True):
         return self.data.get(symbol, ({}, None))
 
 
@@ -67,3 +69,24 @@ def test_level_uses_index_points_then_etf_fallback():
     spy = {date(2026, 3, d): 680.0 for d in range(1, 31)}
     assert FakeFetcher({"^GSPC": (pts, "USD"), "SPY": (spy, "USD")}).level("spx") == pts
     assert FakeFetcher({"SPY": (spy, "USD")}).level("spx") == spy
+
+
+def test_history_keeps_adjusted_and_quoted_closes_apart(monkeypatch):
+    calls = []
+
+    class Fake:
+        history_metadata = {"currency": "THB"}
+
+        def __init__(self, symbol):
+            pass
+
+        def history(self, **kw):
+            calls.append(kw)
+            ix = pd.date_range("2026-03-02", periods=6)
+            return pd.DataFrame({"Close": [100.0] * 6, "Adj Close": [95.0] * 6}, index=ix)
+
+    monkeypatch.setattr(pricehist.yf, "Ticker", Fake)
+    f = pricehist.Fetcher(date(2026, 3, 1))
+    assert set(f.ticker("NVDA01", None, [])[0].values()) == {95.0}
+    assert set(f.ticker("NVDA01", None, [], adjusted=False)[0].values()) == {100.0}
+    assert len(calls) == 1 and calls[0]["auto_adjust"] is False

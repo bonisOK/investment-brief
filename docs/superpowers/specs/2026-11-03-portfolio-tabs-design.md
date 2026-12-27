@@ -29,8 +29,11 @@ twice-daily GitHub Actions run, no new secrets.
    caught and shown as "couldn't build" on that tab; the brief still ships.
 
 ## Definitions
-- Buy win rate: each Buy row is a lot; win = today's value of its shares >
-  ฿ paid incl. fees. Rows whose price is >5× off the ticker's median trade
+- Buy win rate: each Buy row is a lot; win = value of its shares
+  3 calendar months after the buy (actual close, not dividend-adjusted) >
+  ฿ paid incl. fees. Lots under 3 months old show "too early", lots with no
+  close within 10 days before that date show "no price"; both are left out.
+  (Changed 2026-12-27; it used today's price before.) Rows whose price is >5× off the ticker's median trade
   price are skipped as bad rows.
 - Sell check: (today's price − sell price) × shares sold. Positive = sold early.
 - Contribution: realized + unrealized + dividends per ticker (sold-out included).

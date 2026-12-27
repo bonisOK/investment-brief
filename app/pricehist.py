@@ -71,10 +71,13 @@ def align(series: dict[date, float], days: list[date]) -> list[float | None]:
     return out
 
 
-def value_on(series: dict[date, float], d: date) -> float | None:
+def value_on(series: dict[date, float], d: date, max_age: int | None = None) -> float | None:
+    """Last value on or before `d`; None if it is over `max_age` days old."""
     keys = sorted(series)
     i = bisect_right(keys, d)
-    return series[keys[i - 1]] if i else None
+    if not i or (max_age is not None and (d - keys[i - 1]).days > max_age):
+        return None
+    return series[keys[i - 1]]
 
 
 def fit_ratio(points: list[tuple[date, float]], base: dict[date, float]) -> float | None:
@@ -110,23 +113,30 @@ class Fetcher:
 
     def __init__(self, start: date):
         self.start = start - timedelta(days=10)
-        self._cache: dict[str, tuple[dict[date, float], str | None]] = {}
+        self._cache: dict[str, tuple[dict[date, float], dict[date, float], str | None]] = {}
 
-    def history(self, symbol: str) -> tuple[dict[date, float], str | None]:
-        if symbol in self._cache:
-            return self._cache[symbol]
-        series, ccy = {}, None
+    def history(self, symbol: str, adjusted: bool = True) -> tuple[dict[date, float], str | None]:
+        """Daily closes and their currency. Adjusted closes have later
+        dividends taken out of earlier prices; `adjusted=False` gives the
+        price really quoted that day, to set against a trade price."""
+        if symbol not in self._cache:
+            self._cache[symbol] = self._download(symbol)
+        adj, raw, ccy = self._cache[symbol]
+        return (adj if adjusted else raw), ccy
+
+    def _download(self, symbol: str) -> tuple[dict[date, float], dict[date, float], str | None]:
+        adj, raw, ccy = {}, {}, None
         try:
             t = yf.Ticker(symbol)
-            h = t.history(start=self.start.isoformat(), auto_adjust=True)
+            h = t.history(start=self.start.isoformat(), auto_adjust=False)
             if h is not None and len(h):
-                closes = h["Close"].dropna()
-                series = {ts.date(): float(v) for ts, v in closes.items()}
+                raw = {ts.date(): float(v) for ts, v in h["Close"].dropna().items()}
+                adj = ({ts.date(): float(v) for ts, v in h["Adj Close"].dropna().items()}
+                       if "Adj Close" in h else raw)
                 ccy = (getattr(t, "history_metadata", None) or {}).get("currency")
         except Exception as e:
             log.info("no history for %s: %s", symbol, e)
-        self._cache[symbol] = (series, ccy)
-        return series, ccy
+        return adj, raw, ccy
 
     def fx_to_thb(self, ccy: str | None) -> dict[date, float] | None:
         """Currency -> THB rate series; None when the price is already ฿."""
@@ -138,8 +148,8 @@ class Fetcher:
         series, _ = self.history("THB=X" if c == "USD" else f"{c}THB=X")
         return series or None
 
-    def thb_history(self, symbol: str) -> dict[date, float]:
-        series, ccy = self.history(symbol)
+    def thb_history(self, symbol: str, adjusted: bool = True) -> dict[date, float]:
+        series, ccy = self.history(symbol, adjusted)
         fx = self.fx_to_thb(ccy)
         return multiply(series, fx) if (series and fx) else series
 
@@ -197,15 +207,16 @@ class Fetcher:
         return {}
 
     def ticker(self, code: str, underlying: str | None,
-               points: list[tuple[date, float]]) -> tuple[dict[date, float], str]:
+               points: list[tuple[date, float]],
+               adjusted: bool = True) -> tuple[dict[date, float], str]:
         """฿ price history for one DR / Thai code and where it came from:
         'dr' (its own SET listing), 'underlying' (fitted), or 'est' (trades)."""
         if ledger.is_dr(code):
-            own, _ = self.history(f"{code}.BK")
+            own, _ = self.history(f"{code}.BK", adjusted)
             if len(own) >= 5:
                 return own, "dr"
         for sym in [s for s in (underlying, None if ledger.is_dr(code) else f"{code}.BK") if s]:
-            base = self.thb_history(sym)
+            base = self.thb_history(sym, adjusted)
             if len(base) >= 5:
                 ratio = fit_ratio(points, base)
                 if ratio:
